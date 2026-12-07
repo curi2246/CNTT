@@ -196,6 +196,275 @@ $("stage").addEventListener("pointermove",e=>{
   $("coord").textContent=`X ${(x/r.width*100).toFixed(1)} · Y ${(y/r.height*100).toFixed(1)}`;
 });
 terrain();render();pins();boot();
+
+/* ===================================================================
+   MirrorFX: 기본 지도 ↔ 중간 타임라인(회색 RGB 글리치) 거울 깨짐 이동
+   - 지도 오른쪽 아래 구석의 깨진 유리를 누르면 화면 전체가 거울처럼 깨지고, 뒤로 중간 타임라인이 드러남
+   - 중간 타임라인의 포탈 핀 → 설명 → 돌아가기: 깨진 조각이 되돌아와 일반 지도로 복귀
+   =================================================================== */
+(function (DATA) {
+    const CFG = {"ko": {"hint": "깨진 유리 — 눌러서 중간 타임라인으로", "ret": "↩ 돌아가기", "close": "✕ 닫기", "pins": ["포탈", "생존자 마을", "결전의 공간"], "info": [{"t": "차원 포탈", "s": "DIMENSIONAL GATEWAY", "p": "시간의 균열을 가로지르는 차원의 문. 이곳을 통하면 손상되지 않은 과거의 세계로 돌아갈 수 있다.", "secs": [{"h": "상태", "l": ["정상 작동 중", "에너지 수준: 92%", "시공간 왜곡: 0.003%"]}, {"h": "경고", "w": 1, "l": ["통과 시 시간 왜곡이 발생할 수 있습니다. 반복 사용 시 기억 손실 가능성이 있습니다."]}]}, {"t": "시간 생존자 마을", "s": "SURVIVOR'S SETTLEMENT", "p": "타임라인 붕괴에서 살아남은 이들의 거주지. 리셋과 글리치를 견뎌낸 극소수의 생존자들이 모여 이룬 작은 공동체.", "secs": [{"h": "인구", "l": ["약 200명", "노에인(Noein): 47%", "이상 존재: 38%", "일반 인간: 15%"]}, {"h": "상태", "l": ["방어 시설 건설 중", "식량 자급률: 65%", "의료 시설: 기초 수준"]}, {"h": "특징", "l": ["대부분의 주민이 리셋 기억 보유자이다. 타임라인 붕괴 이전의 기술과 지식을 일부 보존하고 있다."]}]}, {"t": "결전의 공간", "s": "FINAL BATTLEGROUND", "p": "큐로?(GLITCH_DATA)가 처음 기록된 장소이자, 인간형 시간 존재를 제거하려던 마지막 결전지. 지역의 파편들이 눈에 띄게 부서져 있으며 수많은 이상 현상과 오류로 가득하다. 글리치 효과가 곳곳에서 날뛰고 있어 물리적 접촉은 극도로 위험한 것으로 추정된다. 근처에서 작은 시신이 발견되나, 인간형 존재의 잔해인지 전혀 다른 무언가의 조각인지는 아직 확정되지 않았다.", "secs": []}]}, "en": {"hint": "Cracked glass — tap to cross into the timeline midpoint", "ret": "↩ RETURN", "close": "✕ CLOSE", "pins": ["PORTAL", "SURVIVORS", "BATTLEGROUND"], "info": [{"t": "Dimensional Portal", "s": "DIMENSIONAL GATEWAY", "p": "A dimensional gate crossing the temporal rift. Through here, you can return to the undamaged past world.", "secs": [{"h": "Status", "l": ["Stable operation", "Energy level: 92%", "Spacetime distortion: 0.003%"]}, {"h": "Warning", "w": 1, "l": ["Time distortion may occur when passing through. Memory loss possible with repeated use."]}]}, {"t": "Time Survivors' Village", "s": "SURVIVOR'S SETTLEMENT", "p": "Settlement of those who survived the timeline collapse. A small community formed by the very few survivors who endured resets and glitches.", "secs": [{"h": "Population", "l": ["Approx. 200 people", "Noein: 47%", "Anomalous entities: 38%", "Normal humans: 15%"]}, {"h": "Status", "l": ["Defense facilities under construction", "Food self-sufficiency: 65%", "Medical facilities: Basic level"]}, {"h": "Features", "l": ["Most residents are reset memory holders. Partially preserving technology and knowledge from before timeline collapse."]}]}, {"t": "Decisive Battle Zone", "s": "FINAL BATTLEGROUND", "p": "The first recorded location where Curo? (GLITCH_DATA) appeared, and the final site in the effort to eliminate the humanoid time entity. Fragments of the area are visibly shattered, riddled with numerous anomalies and errors. Glitch effects run rampant throughout, and physical contact with them is presumed to be extremely dangerous. Nearby, a small corpse can be seen. However, it has not yet been determined whether it is the remains of the humanoid entity or merely a fragment of something else entirely.", "secs": []}]}};
+    const $$ = id => document.getElementById(id);
+    const rnd = (a, b) => a + Math.random() * (b - a), cl = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v)), eo = t => 1 - Math.pow(1 - t, 2.2);
+    const T = () => CFG[lang] || CFG.en;
+    let W, H, D, x, cv, Ac, Ac2, Bc, P = [], chips = [], CS = [], CT = 0, Sc = null, GL = [], HOLE = [], IX = 0, IY = 0, T0 = 0, st = "off", raf = 0, INF = -1, SX = 0, SY = 0, SW = 0, SH = 0, hover = false;
+    const DUR = 3.0, LBP = [[75, 45], [25, 40], [50, 65]];
+
+    /* ───── 공통 도구 ───── */
+    const inPoly = (px, py, p) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) { const [xi, yi] = p[i], [xj, yj] = p[j]; if ((yi > py) !== (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) c = !c; } return c; };
+    function spaced(c, t, x0, y, sp, al) { let w = 0; for (const ch of t) w += c.measureText(ch).width + sp; w -= sp; let px = al === "center" ? x0 - w / 2 : al === "right" ? x0 - w : x0; c.textAlign = "left"; for (const ch of t) { c.fillText(ch, px, y); px += c.measureText(ch).width + sp; } return w; }
+    const mk = () => { const c = document.createElement("canvas"); c.width = W * D; c.height = H * D; return c; };
+
+    /* ───── 구석의 깨진 유리 (지도 오른쪽 아래, 누르면 중간 타임라인으로) ───── */
+    const CC = { w: 112, h: 112, rays: [], shards: [] };
+    (function genCorner() {
+        const ix = CC.w - 14, iy = CC.h - 14;
+        for (let i = 0; i < 9; i++) {
+            let a = Math.PI * (.93 + i / 8 * .64) + rnd(-.08, .08), px = ix, py = iy, len = 0; const Lm = rnd(48, 104), pts = [[px, py]];
+            while (len < Lm) { const s = rnd(9, 20); a += rnd(-.22, .22); px += Math.cos(a) * s; py += Math.sin(a) * s; len += s; pts.push([px, py]); }
+            CC.rays.push({ pts, w: 1.8 - i % 3 * .3 });
+        }
+        for (let i = 0; i < 6; i++) { const a = Math.PI * rnd(.95, 1.55), d = rnd(14, 46); CC.shards.push({ x: ix + Math.cos(a) * d, y: iy + Math.sin(a) * d, r: rnd(5, 13), rot: rnd(0, 6.28), ph: rnd(0, 6.28) }); }
+        CC.ix = ix; CC.iy = iy;
+    })();
+    function drawCorner(c, x0, y0, e, hv) {
+        c.save(); c.translate(x0, y0); const ix = CC.ix, iy = CC.iy;
+        const g = c.createRadialGradient(ix, iy, 0, ix, iy, 64), pu = .5 + .5 * Math.sin(e * 2.4);
+        g.addColorStop(0, `rgba(190,255,250,${(hv ? .42 : .16) + .14 * pu})`); g.addColorStop(1, "rgba(94,255,235,0)"); c.fillStyle = g; c.fillRect(0, 0, CC.w, CC.h);
+        c.lineCap = "round";
+        CC.rays.forEach((r, ri) => {
+            c.beginPath(); r.pts.forEach(([a, b], i) => i ? c.lineTo(a, b) : c.moveTo(a, b));
+            c.lineWidth = r.w + 2; c.strokeStyle = "rgba(0,0,0,.4)"; c.stroke();
+            c.lineWidth = r.w; c.strokeStyle = `rgba(255,255,255,${hv ? .85 : .6})`; c.stroke();
+            if (Math.sin(e * 3 + ri) > .86) { c.save(); c.translate(-1.5, 0); c.strokeStyle = "rgba(255,0,60,.55)"; c.lineWidth = .9; c.stroke(); c.translate(3, 0); c.strokeStyle = "rgba(0,255,255,.55)"; c.stroke(); c.restore(); }
+        });
+        for (let k = 1; k <= 3; k++) { c.beginPath(); CC.rays.forEach((r, i) => { const p = r.pts[Math.min(k + 1, r.pts.length - 1)]; i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1]); }); c.lineWidth = .8; c.strokeStyle = "rgba(255,255,255,.35)"; c.stroke(); }
+        CC.shards.forEach(s => {
+            const j = hv ? Math.sin(e * 30 + s.ph) * 1.4 : 0; c.save(); c.translate(s.x + j, s.y); c.rotate(s.rot + Math.sin(e + s.ph) * .06);
+            c.beginPath(); c.moveTo(0, -s.r); c.lineTo(s.r * .8, s.r * .6); c.lineTo(-s.r * .7, s.r * .5); c.closePath();
+            c.fillStyle = "rgba(190,235,255,.10)"; c.fill(); c.strokeStyle = "rgba(255,255,255,.55)"; c.lineWidth = 1; c.stroke(); c.restore();
+        });
+        const gl = Math.sin(e * 1.7); if (gl > .9) { c.strokeStyle = "#fff"; c.shadowColor = "#fff"; c.shadowBlur = 8; c.globalAlpha = (gl - .9) * 10; c.beginPath(); c.moveTo(ix - 11, iy); c.lineTo(ix + 11, iy); c.moveTo(ix, iy - 11); c.lineTo(ix, iy + 11); c.stroke(); }
+        c.restore();
+    }
+    const ccv = document.createElement("canvas"); ccv.id = "ccrack"; ccv.width = CC.w * 2; ccv.height = CC.h * 2;
+    ccv.title = T().hint; ccv.setAttribute("aria-label", T().hint); $$("stage").appendChild(ccv);
+    const cx2 = ccv.getContext("2d");
+    (function cl2(ts) { cx2.setTransform(2, 0, 0, 2, 0, 0); cx2.clearRect(0, 0, CC.w, CC.h); drawCorner(cx2, 0, 0, ts / 1000, hover); ccv.title = T().hint; requestAnimationFrame(cl2); })(0);
+    ccv.addEventListener("mouseenter", () => hover = true); ccv.addEventListener("mouseleave", () => hover = false);
+    ccv.addEventListener("click", e => { e.stopPropagation(); enter(); });
+
+    /* ───── 현재 지도 화면을 거울 그림(Ac)으로 구움: 머리글/버튼/지도/핀/칩 + 구석 유리 ───── */
+    function buildA() {
+        W = innerWidth; H = innerHeight; D = devicePixelRatio || 1;
+        const sr = $$("stage").getBoundingClientRect(); SX = sr.left; SY = sr.top; SW = sr.width; SH = sr.height;
+        Ac = mk(); const c = Ac.getContext("2d"); c.scale(D, D);
+        c.fillStyle = "#020d0d"; c.fillRect(0, 0, W, H);
+        let g = c.createRadialGradient(W / 2, 0, 0, W / 2, 0, W * .8); g.addColorStop(0, "rgba(30,144,255,.13)"); g.addColorStop(1, "rgba(30,144,255,0)"); c.fillStyle = g; c.fillRect(0, 0, W, H);
+        const hd = document.querySelector("header").getBoundingClientRect();
+        c.fillStyle = "rgba(94,255,235,.3)"; c.fillRect(hd.left, hd.bottom - 1, hd.width, 1);
+        const tt = $$("ttl"), tr = tt.getBoundingClientRect(), cs = getComputedStyle(tt);
+        c.save(); c.font = cs.fontSize + " 'Courier New',monospace"; c.fillStyle = "#5effeb"; c.textBaseline = "middle"; c.shadowColor = "rgba(94,255,235,.4)"; c.shadowBlur = 12; spaced(c, tt.textContent, tr.left, (tr.top + tr.bottom) / 2, parseFloat(cs.letterSpacing) || 2, "left"); c.restore();
+        ["close", "lg"].forEach(id => { const b = $$(id), r = b.getBoundingClientRect(); c.save(); c.strokeStyle = id === "close" ? "rgba(255,94,94,.55)" : "rgba(94,255,235,.4)"; c.lineWidth = 1; c.strokeRect(r.left + .5, r.top + .5, r.width - 1, r.height - 1); c.fillStyle = id === "close" ? "#ff5e5e" : "#5effeb"; c.font = "700 11px 'Courier New',monospace"; c.textBaseline = "middle"; spaced(c, b.textContent, r.left + r.width / 2, (r.top + r.bottom) / 2, 2, "center"); c.restore(); });
+        c.fillStyle = "#010809"; c.fillRect(SX, SY, SW, SH); try { c.drawImage($$("ter"), SX, SY, SW, SH); } catch (e) { }
+        c.strokeStyle = "rgba(94,255,235,.07)"; c.lineWidth = 1; for (let i = 1; i < 10; i++) { c.beginPath(); c.moveTo(SX + SW * i / 10, SY); c.lineTo(SX + SW * i / 10, SY + SH); c.stroke(); } for (let j = 1; j < 8; j++) { c.beginPath(); c.moveTo(SX, SY + SH * j / 8); c.lineTo(SX + SW, SY + SH * j / 8); c.stroke(); }
+        const CO = { mint: "#5effeb", white: "#fff", gold: "#ffd24d", pink: "#ff5e5e" };
+        L().forEach(o => {
+            const X = SX + SW * o.x / 100, Y = SY + SH * o.y / 100, col = CO[o.color] || "#5effeb"; c.save();
+            c.strokeStyle = col; c.globalAlpha = .7; c.lineWidth = 1; c.beginPath(); c.moveTo(X, Y); c.lineTo(X, Y - 22); c.stroke(); c.globalAlpha = 1;
+            c.fillStyle = col; c.shadowColor = col; c.shadowBlur = 10; c.beginPath(); c.arc(X, Y, 4.5, 0, 6.283); c.fill(); c.shadowBlur = 0;
+            c.font = "700 9px 'Courier New',monospace"; c.textBaseline = "middle"; const w = c.measureText(o.code).width + o.code.length * 1.6 + 12; c.fillStyle = "rgba(1,8,9,.8)"; c.fillRect(X - w / 2, Y - 22 - 18, w, 18); c.strokeStyle = col; c.strokeRect(X - w / 2 + .5, Y - 22 - 18 + .5, w - 1, 17); c.fillStyle = col; spaced(c, o.code, X, Y - 22 - 9, 1.6, "center"); c.restore();
+        });
+        c.strokeStyle = "rgba(94,255,235,.3)"; c.lineWidth = 1; c.strokeRect(SX + .5, SY + .5, SW - 1, SH - 1); c.strokeStyle = "#5effeb"; c.lineWidth = 2;
+        [[SX, SY, 1, 1], [SX + SW, SY + SH, -1, -1]].forEach(([px, py, sx, sy]) => { c.beginPath(); c.moveTo(px, py + sy * 16); c.lineTo(px, py); c.lineTo(px + sx * 16, py); c.stroke(); });
+        document.querySelectorAll("#chips .chip").forEach(b => { const r = b.getBoundingClientRect(), col = getComputedStyle(b).color; c.save(); c.fillStyle = "rgba(2,13,13,.7)"; c.fillRect(r.left, r.top, r.width, r.height); c.strokeStyle = col; c.lineWidth = 1; c.strokeRect(r.left + .5, r.top + .5, r.width - 1, r.height - 1); c.fillStyle = col; c.font = "700 10px 'Courier New',monospace"; c.textBaseline = "middle"; spaced(c, b.textContent, r.left + r.width / 2, (r.top + r.bottom) / 2, 1.2, "center"); c.restore(); });
+        const cr = ccv.getBoundingClientRect(); drawCorner(c, cr.left, cr.top, performance.now() / 1000, false);
+        Bc = mk(); Bc._g = 0;
+    }
+
+    /* ───── 거울 뒤의 세계: 완전한 회색 + 화면 전체 RGB 글리치 ───── */
+    function glitchGray(c, e) {
+        if (!Bc._g) { c.fillStyle = "#808080"; c.fillRect(0, 0, W, H); Bc._g = 1; }
+        c.save(); c.globalAlpha = 1; c.fillStyle = "rgba(128,128,128,.32)"; c.fillRect(0, 0, W, H);
+        for (let i = 0, n = 3 + Math.floor(rnd(0, 5)); i < n; i++) { const y = rnd(0, H), h = rnd(4, 70), dx = rnd(-70, 70); c.drawImage(Bc, 0, y * D, W * D, Math.min(h, H - y) * D, dx, y, W, Math.min(h, H - y)); }
+        c.globalCompositeOperation = "screen";
+        for (let i = 0, n = 5 + Math.floor(rnd(0, 9)); i < n; i++) { const y = rnd(0, H), h = rnd(2, 46), x0 = rnd(-20, W * .7), w = rnd(.15, 1) * W, d = rnd(3, 16); c.globalAlpha = rnd(.3, .75); c.fillStyle = "#f00"; c.fillRect(x0 - d, y, w, h); c.fillStyle = "#0f0"; c.fillRect(x0, y + rnd(-2, 2), w, h); c.fillStyle = "#00f"; c.fillRect(x0 + d, y, w, h); }
+        for (let i = 0, n = Math.floor(rnd(0, 5)); i < n; i++) { c.globalAlpha = rnd(.25, .6); c.fillStyle = ["#0ff", "#f0f", "#ff0"][Math.floor(rnd(0, 3))]; c.fillRect(rnd(0, W), rnd(0, H * .5), rnd(2, 12), rnd(H * .2, H * .9)); }
+        c.globalCompositeOperation = "source-over";
+        for (let i = 0, n = Math.floor(rnd(2, 9)); i < n; i++) { c.globalAlpha = rnd(.35, .8); c.fillStyle = ["#c33", "#3c3", "#33c", "#ccc", "#222", "#c3c", "#3cc"][Math.floor(rnd(0, 7))]; c.fillRect(rnd(0, W), rnd(0, H), rnd(8, 60), rnd(6, 34)); }
+        for (let i = 0; i < 160; i++) { const v = Math.random() < .5 ? rnd(150, 255) : rnd(20, 110); c.globalAlpha = rnd(.2, .55); c.fillStyle = `rgb(${v},${v},${v})`; c.fillRect(rnd(0, W), rnd(0, H), rnd(1, 4), rnd(1, 3)); }
+        if (Math.sin(e * 5.1) > .92) { c.globalAlpha = .35; c.drawImage(Bc, 0, 0, W * D, H * D, rnd(-10, 10), 0, W, H); }
+        c.globalAlpha = .07; c.fillStyle = "#000"; for (let y = 0; y < H; y += 3) c.fillRect(0, y, W, 1);
+        c.restore();
+    }
+
+    /* ───── 중간 타임라인의 핀 세 개. 포탈은 '다른 차원에서 깨져 들어온' 모양 ───── */
+    const RIFT = [...Array(10)].map(() => ({ a: rnd(0, 6.283), len: rnd(16, 46), j: rnd(-.5, .5), jz: [rnd(-6, 6), rnd(-6, 6)] }));
+    const ORB = [...Array(7)].map(() => ({ a: rnd(0, 6.283), r: rnd(1.25, 1.9), v: rnd(.4, 1.1) * (Math.random() < .5 ? -1 : 1), s: rnd(3, 6) }));
+    const pinXY = i => [SX + SW * LBP[i][0] / 100, SY + SH * LBP[i][1] / 100];
+    function drawPortal(c, X, Y, e, m, burst) {
+        const n = 16, R0 = 24 * m + 12;
+        const pts = [...Array(n)].map((_, i) => { const a = i / n * 6.283, r = R0 * (1 + .3 * Math.sin(a * 3 + e * 1.3) + .18 * Math.sin(a * 5 - e * .9) + (i % 2 ? .14 : -.1)); return [X + Math.cos(a) * r * .82, Y + Math.sin(a) * r * 1.14]; });
+        const path = () => { c.beginPath(); pts.forEach(([a, b], i) => i ? c.lineTo(a, b) : c.moveTo(a, b)); c.closePath(); };
+        c.save(); path(); c.clip();
+        const rw = R0 * 1.4, sw = 150 * D, sx0 = (SX + SW * .5) * D - sw / 2 + Math.sin(e * .35) * 40 * D, sy0 = (SY + SH * .45) * D - sw / 2;   /* 구멍 속에 원래(일반) 지도가 비침 */
+        c.drawImage(Ac, sx0, sy0, sw, sw, X - rw, Y - rw * 1.2, rw * 2, rw * 2.4);
+        if (burst) { c.globalAlpha = .8; c.drawImage(Ac, sx0, sy0, sw, sw, X - rw + rnd(-10, 10), Y - rw * 1.2, rw * 2, rw * 2.4); c.globalAlpha = 1; }
+        c.fillStyle = "rgba(94,255,235,.20)"; c.fillRect(X - rw, Y - rw * 1.3, rw * 2, rw * 2.6);
+        const vg = c.createRadialGradient(X, Y, R0 * .2, X, Y, R0 * 1.5); vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(0,0,0,.65)"); c.fillStyle = vg; c.fillRect(X - rw, Y - rw * 1.3, rw * 2, rw * 2.6);
+        c.fillStyle = "rgba(0,0,0,.14)"; for (let y = Y - rw * 1.3; y < Y + rw * 1.3; y += 3) c.fillRect(X - rw, y, rw * 2, 1);
+        c.restore();
+        [["rgba(255,0,60,.9)", -2.6], ["rgba(0,255,255,.85)", 2.6], ["#fff", 0]].forEach(([col, o]) => { c.save(); c.translate(o + (burst ? rnd(-5, 5) : 0), 0); path(); c.strokeStyle = col; c.lineWidth = o ? 1.6 : 1.2; c.stroke(); c.restore(); });
+        RIFT.forEach(r => { const px = X + Math.cos(r.a) * R0 * .9, py = Y + Math.sin(r.a) * R0 * 1.2, ex = px + Math.cos(r.a + r.j) * r.len * m + r.jz[0], ey = py + Math.sin(r.a + r.j) * r.len * m + r.jz[1], mx = (px + ex) / 2 + r.jz[1], my = (py + ey) / 2 + r.jz[0];
+            c.beginPath(); c.moveTo(px, py); c.lineTo(mx, my); c.lineTo(ex, ey); c.strokeStyle = "rgba(0,0,0,.7)"; c.lineWidth = 2.6; c.stroke(); c.strokeStyle = "rgba(255,255,255,.85)"; c.lineWidth = .9; c.stroke(); });
+        ORB.forEach(o => { const a = o.a + e * o.v, px = X + Math.cos(a) * R0 * o.r * .85, py = Y + Math.sin(a) * R0 * o.r * 1.1; c.save(); c.translate(px, py); c.rotate(a * 2); c.beginPath(); c.moveTo(0, -o.s); c.lineTo(o.s * .8, o.s * .6); c.lineTo(-o.s * .7, o.s * .5); c.closePath(); c.fillStyle = "rgba(255,255,255,.8)"; c.fill(); c.strokeStyle = "rgba(255,0,60,.8)"; c.lineWidth = .8; c.stroke(); c.restore(); });
+    }
+    function drawPinsB(c, e) {
+        const m = Math.min(SW, SH) / 520, ko = lang === "ko";
+        LBP.forEach((_, i) => {
+            if (i === 2 && Math.random() < .05) return;
+            const [X, Y] = pinXY(i), burst = Math.random() < .06, j = burst ? rnd(-9, 9) : rnd(-.7, .7), dx = burst ? 5 : 1.6, r = 10 * m + 4, q = (e * .8 + i * .3) % 1;
+            if (i === 0) drawPortal(c, X + j, Y, e, m, burst);
+            else [["rgba(255,0,60,.85)", -dx], ["rgba(0,255,255,.8)", dx], ["#101010", 0]].forEach(([col, o]) => {
+                c.save(); c.translate(X + j + o, Y); c.strokeStyle = col; c.lineWidth = 1.6;
+                c.beginPath(); c.arc(0, 0, r, 0, 6.283); c.stroke(); c.beginPath(); c.moveTo(-r * 1.8, 0); c.lineTo(r * 1.8, 0); c.moveTo(0, -r * 1.8); c.lineTo(0, r * 1.8); c.stroke();
+                if (INF === i) { c.beginPath(); c.arc(0, 0, r * 1.7 + Math.sin(e * 6) * 2, 0, 6.283); c.stroke(); } c.restore();
+            });
+            [["rgba(255,0,60,.85)", -dx], ["rgba(0,255,255,.8)", dx], ["#101010", 0]].forEach(([col, o]) => { c.save(); c.translate(X + j + o, Y); c.fillStyle = col; c.font = `700 ${Math.max(10, 9 * m + 3)}px 'Courier New',monospace`; c.textBaseline = "alphabetic"; spaced(c, T().pins[i], 0, (i === 0 ? 24 * m + 12 : r) * 2.6 + 12, 1.5, "center"); c.restore(); });
+            if (st === "done") { c.save(); c.strokeStyle = `rgba(16,16,16,${.28 * (1 - q)})`; c.lineWidth = 1.4; c.beginPath(); c.arc(X, Y, r + q * 24 + (i === 0 ? 20 : 0), 0, 6.283); c.stroke(); c.restore(); }
+        });
+    }
+
+    /* ───── 거울 균열 / 구멍 / 파편 (샘플과 동일) ───── */
+    function genHole() { HOLE = []; const N = 64, Rh = Math.min(W, H) * .36, e = rnd(1, 1.18), p1 = rnd(0, 6.28), p2 = rnd(0, 6.28), p3 = rnd(0, 6.28); for (let i = 0; i < N; i++) { const a = i / N * 6.283, r = Rh * (1 + .16 * Math.sin(3 * a + p1) + .1 * Math.sin(5 * a + p2) + .06 * Math.sin(9 * a + p3) + rnd(-.05, .05) + (i % 6 === 0 ? .1 : 0)); HOLE.push([IX + Math.cos(a) * r, IY + Math.sin(a) * r * e]); } }
+    function genCracks() {
+        CS = []; const M = Math.hypot(W, H), R0 = M * .55, rt = (x2, y2) => Math.min(.5, Math.hypot(x2 - IX, y2 - IY) / R0 * .5), imps = [[IX, IY, 1, 18]];
+        [[.06, .08], [.94, .1], [.08, .92], [.93, .9], [.5, .03], [.5, .97], [.03, .5], [.97, .5], [.25, .25], [.75, .25], [.25, .75], [.75, .75]].forEach(([fx, fy]) => imps.push([W * fx + rnd(-20, 20), H * fy + rnd(-20, 20), .38, 9]));
+        imps.forEach(([cx, cy, sz, n], ii) => { const maxR = R0 * sz; for (let i = 0; i < n; i++) { let a = i / n * 6.283 + rnd(-.2, .2), px = cx, py = cy, len = 0; const Lm = maxR * rnd(.7, 1), w = ii ? 1.4 : 2;
+            while (len < Lm) { const s = rnd(18, 40); a += rnd(-.2, .2); const nx = px + Math.cos(a) * s, ny = py + Math.sin(a) * s; CS.push({ x1: px, y1: py, x2: nx, y2: ny, w: Math.max(.5, w * (1 - len / Lm * .75)), t: rt(nx, ny) });
+                if (Math.random() < .16 && len > 30) { let bx = nx, by = ny, ba = a + rnd(.5, 1) * (Math.random() < .5 ? -1 : 1), bl = 0; const BL = rnd(40, 110); while (bl < BL) { const s2 = rnd(12, 26); ba += rnd(-.3, .3); const qx = bx + Math.cos(ba) * s2, qy = by + Math.sin(ba) * s2; CS.push({ x1: bx, y1: by, x2: qx, y2: qy, w: .6, t: rt(qx, qy) }); bx = qx; by = qy; bl += s2; } }
+                px = nx; py = ny; len += s; } } });
+        for (let i = 0; i < 55; i++) { let px = rnd(0, W), py = rnd(0, H), a = rnd(0, 6.283); for (let m = 0; m < 3 + Math.floor(rnd(0, 4)); m++) { const s = rnd(14, 30); a += rnd(-.5, .5); const nx = px + Math.cos(a) * s, ny = py + Math.sin(a) * s; CS.push({ x1: px, y1: py, x2: nx, y2: ny, w: .6, t: rt(nx, ny) }); px = nx; py = ny; } }
+        Ac2 = mk(); const a2 = Ac2.getContext("2d"); a2.scale(D, D); a2.drawImage(Ac, 0, 0, W, H); drawCS(a2, 99, true);
+    }
+    function drawCS(c, upTo, bake) { c.save(); c.lineCap = "round"; CS.forEach(s => { if (s.t > upTo) return; const k = bake ? 1 : cl((upTo - s.t) / .08), ex = s.x1 + (s.x2 - s.x1) * k, ey = s.y1 + (s.y2 - s.y1) * k; c.beginPath(); c.moveTo(s.x1, s.y1); c.lineTo(ex, ey); c.lineWidth = s.w + 2; c.strokeStyle = "rgba(0,0,0,.35)"; c.stroke(); c.lineWidth = s.w; c.strokeStyle = `rgba(255,255,255,${.3 + .35 * Math.min(1, s.w / 2)})`; c.stroke(); if (bake) { c.save(); c.translate(-1, 0); c.strokeStyle = "rgba(94,255,235,.16)"; c.lineWidth = .8; c.stroke(); c.translate(2, 0); c.strokeStyle = "rgba(255,80,80,.12)"; c.stroke(); c.restore(); } }); c.restore(); }
+    function genPieces() {
+        P = []; Sc = null; GL = []; IX = W * (.5 + rnd(-.04, .04)); IY = H * (.5 + rnd(-.04, .04)); genHole(); genCracks();
+        const M = Math.hypot(W, H) * .62, RS = [0, .03, .07, .12, .18, .26, .36, .48, .62, .78, .92, 1.08].map(r => r * M), K = RS.length - 1, n = 22;
+        const V = RS.map((r, k) => [...Array(n)].map((_, j) => { const a = (j + rnd(-.22, .22)) / n * 6.283 + k * .05, rr = r * (1 + (k ? rnd(-.09, .09) : 0)); return k ? [IX + Math.cos(a) * rr, IY + Math.sin(a) * rr] : [IX, IY]; }));
+        for (let k = 0; k < K; k++) for (let j = 0; j < n; j++) {
+            const q = [V[k][j], V[k][(j + 1) % n], V[k + 1][(j + 1) % n], V[k + 1][j]], cx = q.reduce((t, v) => t + v[0], 0) / 4, cy = q.reduce((t, v) => t + v[1], 0) / 4;
+            const xs = q.map(v => v[0]), ys = q.map(v => v[1]); if (Math.max(...xs) < -20 || Math.min(...xs) > W + 20 || Math.max(...ys) < -20 || Math.min(...ys) > H + 20) continue;
+            const smp = [[cx, cy], ...q, ...q.map((v, i) => [(v[0] + q[(i + 1) % 4][0]) / 2, (v[1] + q[(i + 1) % 4][1]) / 2])], ins = smp.map(a => inPoly(a[0], a[1], HOLE)), hasHole = ins.some(v => v), hasRim = ins.some(v => !v); if (!hasHole && !hasRim) continue;
+            const hl = []; for (let m = 0; m < 2 + Math.floor(rnd(0, 3)); m++) { const e = q[Math.floor(rnd(0, 4))]; let px = e[0], py = e[1]; const sg = [[px, py]]; for (let i = 0; i < 3; i++) { px += (cx - px) * rnd(.15, .35) + rnd(-8, 8); py += (cy - py) * rnd(.15, .35) + rnd(-8, 8); sg.push([px, py]); } hl.push(sg); }
+            const lag = rnd(0, 1.2), sd = Math.floor(rnd(0, 9)), sh = rnd(0, 6.28), fall = rnd(.35, 1.1) * H, tilt = rnd(-.6, .6), dr = rnd(-60, 60), fd = rnd(.9, 1.3), flip = rnd(.75, 1.45) * Math.PI, ot = rnd(-.03, .03), os = rnd(.6, 2.6), ang = Math.atan2(cy - IY, cx - IX), s0 = .55 + k * .04 + lag * .05;
+            P.push({ p: q, cx, cy, hl, sh, s0, hasHole, hasRim,
+                rem: t => { const o = cl((t - s0) / .5), rat = t > s0 && t < s0 + .8 ? Math.sin(t * 60 + sd) * 1.2 * (1 - (t - s0) / .8) : 0; return { a: 1, dx: Math.cos(ang) * os * o + rat, dy: Math.sin(ang) * os * o, r: ot * o, sx: 1, sy: 1, ea: 1, gl: false, back: false, bk: o }; },
+                f: t => { const ea = cl(t / .5 * (K + 1) - k - lag), gl = t < .55 && (Math.floor(t * 40) + sd) % 6 === 0; if (t < s0) return { a: 1, dx: gl ? rnd(-8, 8) : 0, dy: 0, r: 0, sx: 1, sy: 1, ea, gl, back: false, bk: 0 }; const u = cl((t - s0) / fd), c = Math.cos(u * flip); return { a: u > .85 ? 1 - (u - .85) / .15 : 1, dx: dr * u, dy: fall * u * u, r: tilt * u, sx: c, sy: 1 - .08 * u, ea: 1, gl: false, back: c < 0, bk: u }; } });
+        }
+        for (let i = 0; i < 14; i++) { const h = HOLE[Math.floor(rnd(0, HOLE.length))]; GL.push({ x: h[0], y: h[1], ph: rnd(0, 6.28) }); }
+        chips = [...Array(130)].map(() => ({ a: rnd(0, 6.283), sp: rnd(.4, 1.6), sz: rnd(2, 7), rot: rnd(-6, 6), c: Math.random() < .25 ? "#5effeb" : "#fff" }));
+    }
+    const holeP = () => { x.beginPath(); HOLE.forEach(([a, b], i) => i ? x.lineTo(a, b) : x.moveTo(a, b)); x.closePath(); };
+    function clipM(m) { if (m === 1) { holeP(); x.clip(); } else if (m === 2) { x.beginPath(); x.rect(-60, -60, W + 120, H + 120); HOLE.forEach(([a, b], i) => i ? x.lineTo(a, b) : x.moveTo(a, b)); x.closePath(); x.clip("evenodd"); } }
+    function dp(s, t, wh, m) {
+        const o = m === 2 ? s.rem(t) : s.f(t); if (o.a <= 0 || Math.abs(o.sx) < .03) return;
+        const poly = () => { x.beginPath(); s.p.forEach(([u, v], j) => j ? x.lineTo(u, v) : x.moveTo(u, v)); x.closePath(); };
+        x.save(); x.globalAlpha = o.a; x.translate(s.cx + o.dx, s.cy + o.dy); x.rotate(o.r); x.scale(Math.abs(o.sx), o.sy); x.translate(-s.cx, -s.cy);
+        if (o.ea > .3) { x.save(); clipM(m); x.translate(2.5, 3.5); poly(); x.fillStyle = "rgba(0,0,0,.55)"; x.fill(); x.restore(); }
+        poly(); x.save(); x.clip(); clipM(m);
+        if (o.back) { x.save(); x.translate(-(s.cx - W / 2) * .03, -(s.cy - H / 2) * .03); x.drawImage(Bc, 0, 0, W, H); x.restore(); x.fillStyle = "rgba(94,255,235,.10)"; x.fillRect(-60, -60, W + 120, H + 120); }
+        else { x.drawImage(CT >= .5 && Ac2 ? Ac2 : Ac, 0, 0, W, H); const g = x.createLinearGradient(s.cx - 40, s.cy - 40, s.cx + 40, s.cy + 40), sv = .5 + .5 * Math.sin(s.sh + o.bk * 6 + t * 1.5); g.addColorStop(0, `rgba(255,255,255,${.02 + .1 * sv})`); g.addColorStop(1, `rgba(120,200,255,${.02 + .05 * (1 - sv)})`); x.fillStyle = g; x.fillRect(-60, -60, W + 120, H + 120);
+            if (o.ea > .5) { x.strokeStyle = "rgba(255,255,255,.22)"; x.lineWidth = .7; s.hl.forEach(sg => { x.beginPath(); sg.forEach(([a, b], i) => i ? x.lineTo(a, b) : x.moveTo(a, b)); x.stroke(); }); } }
+        if (wh > 0) { x.fillStyle = `rgba(255,255,255,${wh})`; x.fillRect(-60, -60, W + 120, H + 120); }
+        x.restore(); x.save(); clipM(m); x.globalAlpha = o.a * o.ea; poly();
+        if (o.gl) { x.lineWidth = 1.5; x.save(); x.translate(-4, 0); x.strokeStyle = "rgba(255,40,40,.75)"; x.stroke(); x.restore(); x.save(); x.translate(4, 0); x.strokeStyle = "rgba(40,255,255,.75)"; x.stroke(); x.restore(); }
+        else { x.strokeStyle = "rgba(0,0,0,.6)"; x.lineWidth = 3; x.stroke(); x.strokeStyle = "rgba(94,255,235,.28)"; x.lineWidth = 2; x.stroke(); x.strokeStyle = "#fff"; x.lineWidth = 1; x.shadowColor = "#fff"; x.shadowBlur = 5; x.stroke(); }
+        x.restore(); x.restore();
+    }
+    function strokeHole() { holeP(); x.save(); x.strokeStyle = "rgba(0,0,0,.7)"; x.lineWidth = 4; x.stroke(); x.strokeStyle = "rgba(94,255,235,.4)"; x.lineWidth = 2.4; x.stroke(); x.strokeStyle = "#fff"; x.lineWidth = 1.1; x.shadowColor = "#fff"; x.shadowBlur = 6; x.stroke(); x.restore(); }
+    function buildCache() { CT = DUR; Sc = mk(); const sx = x; x = Sc.getContext("2d"); x.scale(D, D); P.forEach(s => { if (s.hasRim) dp(s, DUR, 0, 2); }); strokeHole(); x = sx; }
+    function glints(t) { GL.forEach(g => { const v = Math.sin(t * 1.8 + g.ph); if (v < .9) return; x.save(); x.globalAlpha = (v - .9) * 10; x.strokeStyle = "#fff"; x.shadowColor = "#fff"; x.shadowBlur = 8; x.lineWidth = 1; x.beginPath(); x.moveTo(g.x - 9, g.y); x.lineTo(g.x + 9, g.y); x.moveTo(g.x, g.y - 9); x.lineTo(g.x, g.y + 9); x.stroke(); x.restore(); }); }
+    function fxl(t) {
+        const ix = IX, iy = IY;
+        if (t < .3) { const g = x.createRadialGradient(ix, iy, 0, ix, iy, Math.min(W, H) * .6); g.addColorStop(0, `rgba(255,255,255,${.95 * (1 - t / .3)})`); g.addColorStop(1, "rgba(94,255,235,0)"); x.save(); x.globalCompositeOperation = "lighter"; x.fillStyle = g; x.fillRect(0, 0, W, H); x.restore(); }
+        if (t > .6) { const a = Math.min(.14, (t - .6) * .12), g = x.createRadialGradient(ix, iy, 0, ix, iy, Math.min(W, H) * .7); g.addColorStop(0, `rgba(94,255,235,${a})`); g.addColorStop(1, "rgba(94,255,235,0)"); x.save(); x.globalCompositeOperation = "lighter"; x.fillStyle = g; x.fillRect(0, 0, W, H); x.restore(); }
+        if (t < .8) { x.strokeStyle = `rgba(255,255,255,${1 - t / .8})`; x.lineWidth = 3 * (1 - t / .8) + 1; x.beginPath(); x.arc(ix, iy, Math.min(W, H) * (.05 + t * 1.1), 0, 6.283); x.stroke(); }
+        if (t < .4) { x.save(); x.globalCompositeOperation = "lighter"; x.globalAlpha = .5; const s = 1 - t / .4; for (let i = 0; i < 3; i++) { const sy = rnd(0, H), sh = rnd(4, 18); x.drawImage(Ac, 0, sy * D, W * D, sh * D, rnd(-24, 24) * s, sy, W, sh); } x.restore(); }
+        chips.forEach(c => { const g = t / 1.8; if (g >= 1) return; const d = eo(g) * c.sp * Math.min(W, H) * .6, al = 1 - Math.pow(g, 1.4); x.save(); x.globalAlpha = al; x.translate(ix + Math.cos(c.a) * d, iy + Math.sin(c.a) * d + g * g * H * .35); x.rotate(c.rot * g); x.fillStyle = c.c; x.shadowColor = c.c; x.shadowBlur = 6; x.beginPath(); x.moveTo(0, -c.sz); x.lineTo(c.sz * .7, c.sz * .6); x.lineTo(-c.sz * .7, c.sz * .6); x.fill(); x.restore(); });
+    }
+
+    /* ───── 장면 루프: break(깨짐) → done(중간 타임라인) → back(되감기) ───── */
+    function frame(ts) {
+        if (st === "off") return;
+        const e = ts / 1000; x.clearRect(0, 0, W, H);
+        const bx = Bc.getContext("2d"); bx.save(); bx.scale(D, D); glitchGray(bx, e); bx.restore();
+        let t = st === "back" ? DUR - (performance.now() - T0) / 1000 : (performance.now() - T0) / 1000; CT = t;
+        x.save(); if (t < .4 && st === "break") { const s = (1 - t / .4) * 9; x.translate(rnd(-s, s), rnd(-s, s)); }
+        x.drawImage(Bc, 0, 0, W, H); drawPinsB(x, e);
+        x.fillStyle = `rgba(0,0,0,${.7 * (1 - cl((t - .5) / 1.5))})`; x.fillRect(0, 0, W, H);
+        if (!Sc) { const wh = t < .25 ? .85 * (1 - t / .25) : 0; P.forEach(s => { if (t < s.s0) dp(s, t, wh, 0); else { if (s.hasRim) dp(s, t, 0, 2); if (s.hasHole) dp(s, t, 0, 1); } }); if (t < .55) drawCS(x, t); if (t >= .5) strokeHole(); if (st !== "back" && t >= DUR) buildCache(); } else x.drawImage(Sc, 0, 0, W, H);
+        if (t > 1.5) glints(t);
+        fxl(Math.max(0, t)); x.restore();
+        if (st === "break" && t >= DUR) { st = "done"; $$("mxclose").classList.add("on"); }
+        if (st === "back" && t <= 0) { finish(); return; }
+        raf = requestAnimationFrame(frame);
+    }
+    function begin() { W = innerWidth; H = innerHeight; D = devicePixelRatio || 1; cv.width = W * D; cv.height = H * D; x = cv.getContext("2d"); x.setTransform(D, 0, 0, D, 0, 0); }
+    function enter() {
+        if (st !== "off") return;
+        const bt = $$("boot"); if (bt && !bt.classList.contains("off") && bt.style.display !== "none") return;
+        try { if (typeof sel === "function" && cur >= 0) sel(-1); } catch (e) { }
+        buildA(); begin(); cv = $$("mx"); cv.style.display = "block"; begin(); genPieces();
+        st = "break"; T0 = performance.now(); INF = -1; hideInfo();
+        x.drawImage(Ac, 0, 0, W, H); $$("app").style.visibility = "hidden";
+        cancelAnimationFrame(raf); raf = requestAnimationFrame(frame);
+    }
+    function back() {
+        if (st !== "done") return; hideInfo(); $$("mxclose").classList.remove("on");
+        Sc = null; st = "back"; T0 = performance.now(); cancelAnimationFrame(raf); raf = requestAnimationFrame(frame);
+    }
+    function finish() { st = "off"; cv.style.display = "none"; $$("app").style.visibility = ""; Sc = null; }
+
+    /* ───── 설명창 (포탈 설명 아래에 '돌아가기') ───── */
+    const css = document.createElement("style");
+    css.textContent = `#ccrack{position:absolute;right:0;bottom:0;width:${CC.w}px;height:${CC.h}px;z-index:6;cursor:pointer}
+#mx{position:fixed;inset:0;width:100%;height:100%;z-index:96;display:none;background:#020d0d}
+#mxinfo{position:fixed;z-index:98;right:14px;top:70px;width:min(340px,calc(100vw - 28px));max-height:calc(100vh - 150px);overflow-y:auto;background:rgba(18,18,18,.92);backdrop-filter:blur(4px);border:1px solid #000;box-shadow:3px 0 0 rgba(255,0,60,.5),-3px 0 0 rgba(0,255,255,.45);color:#eee;opacity:0;pointer-events:none;transform:translateX(16px);transition:opacity .25s,transform .25s;font-family:'Courier New',monospace}
+#mxinfo.on{opacity:1;pointer-events:auto;transform:none}
+#mxinfo .ih{padding:18px 18px 12px;border-bottom:1px solid #444}#mxinfo h3{font-size:1rem;letter-spacing:.08em;color:#fff;text-shadow:1px 0 rgba(255,0,60,.7),-1px 0 rgba(0,255,255,.7)}#mxinfo .ih div{font-size:9px;letter-spacing:.35em;color:#9aa;margin-top:6px}
+#mxinfo .ib{padding:14px 18px 22px;display:flex;flex-direction:column;gap:12px;font-size:12px;line-height:1.8}
+#mxinfo p{border-left:2px solid #ff003c;padding-left:12px;color:#ddd}
+#mxinfo h4{font-size:10px;letter-spacing:.35em;color:#00ffd5;font-weight:400;margin-bottom:4px}#mxinfo h4::before{content:"[ "}#mxinfo h4::after{content:" ]"}
+#mxinfo li{list-style:none;padding:2px 0 2px 12px;position:relative}#mxinfo li::before{content:"▸";position:absolute;left:0;color:#ff003c;font-size:9px}
+#mxinfo .w li{color:#ffb0b8}
+#mxinfo .bar{height:3px;margin-top:4px;background:rgba(255,255,255,.12)}#mxinfo .bar i{display:block;height:100%;width:0;background:#00ffd5;transition:width .9s cubic-bezier(.2,.8,.2,1) .2s}
+#mxic{position:absolute;top:8px;right:8px;width:28px;height:28px;background:rgba(0,0,0,.5);border:1px solid #666;color:#fff;cursor:pointer;font:12px 'Courier New',monospace}
+#mxret{margin-top:6px;width:100%;padding:13px;font:700 12px 'Courier New',monospace;letter-spacing:.3em;color:#00ffd5;background:rgba(0,0,0,.35);border:1px solid #00ffd5;cursor:pointer;text-shadow:2px 0 rgba(255,0,60,.6),-2px 0 rgba(0,255,255,.6);transition:.25s}
+#mxret:hover{background:rgba(0,255,213,.12);box-shadow:0 0 18px rgba(0,255,213,.3)}
+#mxclose{position:fixed;z-index:98;top:12px;right:14px;padding:8px 14px;font:700 11px 'Courier New',monospace;letter-spacing:.2em;color:#101010;background:rgba(128,128,128,.6);border:1px solid #101010;cursor:pointer;display:none;text-shadow:1px 0 rgba(255,0,60,.7),-1px 0 rgba(0,255,255,.7)}
+#mxclose.on{display:block}
+@media(max-width:700px){#mxinfo{right:7px;left:7px;width:auto;top:auto;bottom:14px;max-height:62vh}}`;
+    document.head.appendChild(css);
+    cv = document.createElement("canvas"); cv.id = "mx"; document.body.appendChild(cv);
+    const info = document.createElement("div"); info.id = "mxinfo"; info.innerHTML = '<button id="mxic">✕</button><div class="ih"><h3 id="mxt"></h3><div id="mxs"></div></div><div class="ib" id="mxb"></div>'; document.body.appendChild(info);
+    const mc = document.createElement("button"); mc.id = "mxclose"; document.body.appendChild(mc);
+    function openInfo(i) {
+        INF = i; const o = T().info[i]; $$("mxt").textContent = o.t; $$("mxs").textContent = o.s; const b = $$("mxb"); b.innerHTML = "";
+        const p = document.createElement("p"); p.textContent = o.p; b.appendChild(p);
+        o.secs.forEach(sc => { const d = document.createElement("div"); d.className = "sec" + (sc.w ? " w" : ""); d.innerHTML = "<h4></h4><ul></ul>"; d.querySelector("h4").textContent = sc.h;
+            sc.l.forEach(t => { const li = document.createElement("li"); li.textContent = t; const m = t.match(/(\d+(?:\.\d+)?)\s*%/); if (m) { const bar = document.createElement("div"); bar.className = "bar"; bar.innerHTML = "<i></i>"; li.appendChild(bar); setTimeout(() => bar.firstChild.style.width = Math.max(1, parseFloat(m[1])) + "%", 30); } d.querySelector("ul").appendChild(li); }); b.appendChild(d); });
+        if (i === 0) { const r = document.createElement("button"); r.id = "mxret"; r.textContent = T().ret; r.onclick = back; b.appendChild(r); }
+        info.classList.add("on"); info.scrollTop = 0;
+    }
+    function hideInfo() { INF = -1; info.classList.remove("on"); }
+    $$("mxic").onclick = hideInfo;
+    mc.onclick = () => { const c = $$("close"); if (c && c.onclick) c.onclick(); };
+    cv.addEventListener("click", ev => { if (st !== "done") return; const r = cv.getBoundingClientRect(), X = ev.clientX - r.left, Y = ev.clientY - r.top; let f = -1; LBP.forEach((_, i) => { const [px, py] = pinXY(i); if (Math.hypot(X - px, Y - py) < (i === 0 ? 46 : 34)) f = i; }); if (f >= 0) openInfo(f); else hideInfo(); });
+    (function lt() { mc.textContent = T().close; requestAnimationFrame(lt); })();
+    window.MirrorFX = { enter, back, state: () => st, pin: i => pinXY(i), pinCount: () => LBP.length };
+})(D);
+
 </script>
 </body>
 </html>
